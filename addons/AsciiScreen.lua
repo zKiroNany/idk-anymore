@@ -1,12 +1,12 @@
 --// AsciiScreen
---// ASCII login panel + animated loading screen for the Kyo UI lib.
+--// Animated ASCII loading screen for the Kyo UI lib.
 --// The renderer (pure Lua, no Roblox instances) builds one RichText string per frame, the GUI wrapper shows it
---// inside a modal and handles typing, clicks and fitting. Nothing secret lives here: key checking is done by the
---// Handlers you pass to RunLogin (see addons/KeyGate.lua for the Luarmor one).
+--// inside a modal sized to fit the art.
 --//
---// Flow: RunLogin -> StartLoading -> SetProgress (real work) -> Finish(OnMenu)
---//   * the hands get closer with the real progress, at 100% they touch, swirl into the logo,
---//     the title grows and OnMenu is called so you can show the real menu.
+--// Flow: AsciiScreen.new -> SetProgress (real work) -> Finish(OnMenu)
+--//   * the hands get closer with the real progress, a galaxy grows between the fingertips,
+--//   * at 100% the hands swirl into the Kyo Hub logo, the title grows and OnMenu is called so you can show the real menu.
+--//   * colors come from the UI lib scheme (ThemeFromLibrary), so every theme recolors the screen.
 
 local cloneref = cloneref or clonereference or function(Value)
     return Value
@@ -28,12 +28,9 @@ local Ramp = " .:-=+*#%@"
 local Tau = math.pi * 2
 local HandsY = 3
 local ApproachShift = 34
-local PanelWidth = 64
-local PanelHeight = 10
-local FieldWidth = 44
 local FingerFps = 12
 local MenuDelay = 4.6
-local FadeTime = 0.7
+local FadeTime = 0.55
 
 local Timing = {
     Vortex = 0.5,
@@ -123,13 +120,10 @@ end
 local Palette = {
     Accent = "8b4dff",
     AccentAlt = "5a2bd6",
-    Text = "d6c8f5",
-    Good = "78ffbe",
+    Text = "e9ddff",
     Bad = "ff6e82",
-    Warn = "ffd26e",
-    Background = "0b0a0f",
-    Panel = "14111c",
-    Outline = "2a2038",
+    Background = "0a090c",
+    Outline = "2a1f3d",
 }
 
 function AsciiScreen.ThemeFromHex(Input)
@@ -138,23 +132,38 @@ function AsciiScreen.ThemeFromHex(Input)
         return HexToRgb(Input[Name] or Palette[Name])
     end
 
-    local Accent, AccentAlt = Pick("Accent"), Pick("AccentAlt")
+    local Accent, AccentAlt, Background = Pick("Accent"), Pick("AccentAlt"), Pick("Background")
     local White = { 255, 255, 255 }
     return {
-        Background = Pick("Background"),
-        Panel = Pick("Panel"),
-        Outline = Pick("Outline"),
+        Background = Background,
+        Outline = Mix(Background, Accent, 0.35),
         Accent = Accent,
-        Hand = { Scale(Accent, 0.18), AccentAlt, Accent, Mix(Accent, White, 0.55), White },
+        Hand = { Mix(Background, Accent, 0.3), AccentAlt, Accent, Mix(Accent, White, 0.55), White },
         Glow = Mix(Accent, White, 0.45),
         Title = { Accent, Mix(Accent, White, 0.6) },
         Bar = { AccentAlt, Mix(Accent, White, 0.5) },
-        Dim = Mix({ 40, 32, 56 }, Accent, 0.3),
+        Dim = Mix(Background, Accent, 0.5),
         Text = Pick("Text"),
-        Good = Pick("Good"),
         Bad = Pick("Bad"),
-        Warn = Pick("Warn"),
     }
+end
+
+--// Builds the theme from the live UI lib scheme (background, accent and the automatic gradient color)
+function AsciiScreen.ThemeFromLibrary(Library)
+    local Scheme = Library.Scheme
+    local Success, Color1, Color2 = pcall(function()
+        return Library:GetGradientColors()
+    end)
+    if not Success then
+        Color1, Color2 = Scheme.AccentColor, Scheme.AccentColor
+    end
+
+    return AsciiScreen.ThemeFromHex({
+        Accent = Color1:ToHex(),
+        AccentAlt = Color2:ToHex(),
+        Background = Scheme.BackgroundColor:ToHex(),
+        Text = Scheme.FontColor:ToHex(),
+    })
 end
 
 --// Data
@@ -199,20 +208,6 @@ function Renderer.new(Data, Theme)
     Self.LogoY = 6
     Self.LogoCenterX = Self.LogoX + Logo.cols / 2
     Self.LogoCenterY = Self.LogoY + Logo.rows / 2
-
-    --// Layout of the login panel (the GUI wrapper puts invisible inputs on top of these cells)
-    local PanelX = math.floor((Self.Cols - PanelWidth) / 2)
-    local PanelY = 6
-    Self.Layout = {
-        PanelX = PanelX,
-        PanelY = PanelY,
-        Field = { Row = PanelY + 4, Col = PanelX + 5, Width = FieldWidth },
-        Buttons = {
-            Verify = { Row = PanelY + 8, Col = PanelX + 3, Width = 10, Text = "[ VERIFY ]" },
-            GetKey = { Row = PanelY + 8, Col = PanelX + 16, Width = 16, Text = "[ GET FREE KEY ]" },
-            Remember = { Row = PanelY + 8, Col = PanelX + 35, Width = 17, Text = "[ REMEMBER: ON  ]" },
-        },
-    }
 
     --// Compact title (before the logo) and the big one (after the logo)
     Self.CompactTitle = "< K Y O   H U B >"
@@ -421,112 +416,54 @@ function Renderer:BuildParticles(FrameIndex)
     self.Particles, self.LogoCells = Parts, Cells
 end
 
---// Login panel
-function Renderer:DrawPanel(S, Context)
-    local Panel = S.Panel
-    if Panel == nil then
-        return
-    end
+--// Galaxy: spiral arms with differential rotation (the center spins faster than the edge)
+function Renderer:DrawGalaxy(Context, On, Speed, Squeeze)
+    local Theme = self.Theme
+    local White = { 255, 255, 255 }
+    local Arms = 3
+    local Count = Round(70 + 190 * On)
+    local MaxRadius = (1.4 + 6.4 * On) * Squeeze
+    local Tilt = 0.86
 
-    local Theme, Layout = self.Theme, self.Layout
-    local Drop = S.PanelOut or 0
-    if Drop >= 1 then
-        return
-    end
-
-    local Shake = 0
-    if Panel.ShakeUntil and S.T < Panel.ShakeUntil then
-        Shake = Round(math.sin(S.T * 55) * 2)
-    end
-    local X0, Y0 = Layout.PanelX + Shake, Layout.PanelY
-
-    local Border = Theme.Dim
-    if Panel.Accepted then
-        Border = Theme.Good
-    elseif Panel.Kind == "bad" then
-        Border = Mix(Theme.Dim, Theme.Bad, 0.7)
-    end
-
-    local function Put(Row, Col, Char, Rgb)
-        if Drop > 0 and Noise(Col, Row + 3) < Drop then
-            return
-        end
-        self:Put(Y0 + Row, X0 + Col, Char, Rgb)
-    end
-    local function Text(Row, Col, Value, Rgb, Solid)
-        for Index = 1, #Value do
-            local Char = string.sub(Value, Index, Index)
-            if Char ~= " " or Solid then
-                Put(Row, Col + Index - 1, Char, Rgb)
+    --// Soft core
+    local Sigma = (0.6 + 1.3 * On) * Squeeze
+    for Dy = -4, 4 do
+        for Dx = -10, 10 do
+            local Dist = math.sqrt((Dx / 2) * (Dx / 2) + Dy * Dy)
+            local Intensity = math.exp(-(Dist * Dist) / (2 * Sigma * Sigma + 0.01)) * (0.4 + 0.6 * On)
+            local Row, Col = Round(Context.Cy + Dy), Round(Context.Cx + Dx)
+            if Intensity > 0.3 and self:IsEmpty(Row, Col) then
+                local Char = Intensity > 0.75 and "@" or (Intensity > 0.5 and "#" or "*")
+                self:Put(Row, Col, Char, Mix(Theme.Glow, White, Clamp(Intensity - 0.2, 0, 1)))
             end
         end
     end
 
-    --// Clear whatever is behind the panel (hands, title rule)
-    for Row = 0, PanelHeight - 1 do
-        for Col = 0, PanelWidth - 1 do
-            Put(Row, Col, " ", Border)
+    for Index = 1, Count do
+        local Arm = Index % Arms
+        local Fraction = Noise(Index, 1) ^ 0.75
+        local Radius = Fraction * MaxRadius
+        local Spin = Context.T * Speed * 1.1 / (0.35 + Fraction)
+        local Angle = Arm * Tau / Arms + Fraction * 3.4 + Spin + (Noise(Index, 2) - 0.5) * (0.5 + 0.9 * Fraction)
+        local X = Context.Cx + 2 * Radius * math.cos(Angle)
+        local Y = Context.Cy + Tilt * Radius * math.sin(Angle)
+        if self:IsEmpty(Y, X) then
+            local Char = "."
+            if Fraction < 0.18 then
+                Char = "@"
+            elseif Fraction < 0.38 then
+                Char = "#"
+            elseif Fraction < 0.6 then
+                Char = Noise(Index, 3) < 0.5 and "*" or "+"
+            elseif Fraction < 0.82 then
+                Char = ":"
+            end
+
+            local Color = Gradient({ White, Theme.Glow, Theme.Hand[3], Theme.Hand[2] }, Fraction)
+            local Twinkle = 0.75 + 0.25 * math.sin(Context.T * 6 + Index)
+            self:Put(Y, X, Char, Mix(Theme.Hand[1], Color, Twinkle))
         end
     end
-
-    --// Box
-    for Col = 1, PanelWidth - 2 do
-        Put(0, Col, "-", Border)
-        Put(PanelHeight - 1, Col, "-", Border)
-    end
-    Put(0, 0, ".", Border)
-    Put(0, PanelWidth - 1, ".", Border)
-    Put(PanelHeight - 1, 0, "'", Border)
-    Put(PanelHeight - 1, PanelWidth - 1, "'", Border)
-    for Row = 1, PanelHeight - 2 do
-        Put(Row, 0, "|", Border)
-        Put(Row, PanelWidth - 1, "|", Border)
-    end
-    Text(0, 3, "[ AUTHENTICATION ]", Mix(Theme.Title[1], Theme.Title[2], 0.5 + 0.5 * math.sin(S.T * 2)), true)
-
-    --// Field
-    Text(2, 3, "Enter your key to continue", Theme.Dim)
-    Text(4, 3, ">", Theme.Title[2])
-    local Field = Panel.Field or ""
-    Text(4, 5, Field, Panel.Accepted and Theme.Good or Theme.Text)
-    if Panel.Focused and not Panel.Accepted and math.floor(S.T * 2) % 2 == 0 then
-        Text(4, 5 + #Field, "_", Theme.Title[2])
-    end
-    for Col = 0, FieldWidth do
-        Put(5, 3 + Col, Col == 0 and " " or "'", Theme.Dim)
-    end
-
-    --// Status
-    local Kind = Panel.Kind or "info"
-    local Message = Panel.Message or ""
-    local Color = Theme.Dim
-    local Icon = " "
-    if Kind == "ok" then
-        Color, Icon = Theme.Good, "+"
-    elseif Kind == "bad" then
-        Color, Icon = Theme.Bad, "x"
-    elseif Kind == "busy" then
-        Color, Icon = Theme.Warn, string.sub("|/-\\", math.floor(S.T * 10) % 4 + 1, math.floor(S.T * 10) % 4 + 1)
-    end
-    if Message ~= "" then
-        Text(6, 3, Icon .. " " .. string.sub(Message, 1, PanelWidth - 8), Color)
-    end
-    if Panel.Info then
-        Text(7, 3, string.sub(Panel.Info, 1, PanelWidth - 8), Theme.Text)
-    end
-
-    --// Buttons
-    local Buttons = Layout.Buttons
-    local Remember = Panel.Remember and "[ REMEMBER: ON  ]" or "[ REMEMBER: OFF ]"
-    local Busy = Panel.Busy or Panel.Accepted
-    Text(8, Buttons.Verify.Col - Layout.PanelX, Buttons.Verify.Text, Busy and Theme.Dim or Theme.Title[2])
-    Text(
-        8,
-        Buttons.GetKey.Col - Layout.PanelX,
-        Buttons.GetKey.Text,
-        Panel.GetKeyEnabled == false and Theme.Dim or Theme.Text
-    )
-    Text(8, Buttons.Remember.Col - Layout.PanelX, Remember, Panel.Remember and Theme.Text or Theme.Dim)
 end
 
 --// Frame
@@ -540,7 +477,7 @@ function Renderer:Frame(S)
     local Progress = S.P or 0
     local Done = S.U ~= nil
     local U = S.U or 0
-    local Loading = S.Mode == "Loading"
+    local Loading = true
 
     local CurrentFrame = math.floor(T * FingerFps) % self.FrameCount
     if Done and U > Timing.Hold then
@@ -660,48 +597,11 @@ function Renderer:Frame(S)
         end
     end
 
-    --// Spark between the fingertips, bigger as the progress grows
-    local SparkOn = math.max(Context.Amt, Done and 1 or 0) * (1 - Smooth(Clamp((U - 1.7) / 0.9, 0, 1)))
-    if SparkOn > 0.02 then
-        local Sigma = (0.7 + 1.9 * SparkOn) * (0.85 + 0.15 * Context.Pulse) + Context.Flash * 2.2
-        for Dy = -6, 6 do
-            for Dx = -18, 18 do
-                local Row, Col = Round(Context.Cy + Dy), Round(Context.Cx + Dx)
-                if self:IsEmpty(Row, Col) then
-                    local Dist = math.sqrt((Dx / 2) * (Dx / 2) + Dy * Dy)
-                    local Intensity = math.exp(-(Dist * Dist) / (2 * Sigma * Sigma + 0.01)) * (0.35 + 0.65 * SparkOn)
-                    local Char = nil
-                    if Intensity > 0.72 then
-                        Char = "@"
-                    elseif Intensity > 0.5 then
-                        Char = "#"
-                    elseif Intensity > 0.34 then
-                        Char = "*"
-                    elseif Intensity > 0.2 then
-                        Char = "+"
-                    elseif Intensity > 0.1 then
-                        Char = "."
-                    end
-                    if Char then
-                        self:Put(Row, Col, Char, Mix(Glow, { 255, 255, 255 }, Clamp(Intensity - 0.3, 0, 1)))
-                    end
-                end
-            end
-        end
-
-        local Orbit = Round(2 + 4 * SparkOn)
-        for Index = 0, Orbit - 1 do
-            local Angle = T * 2.4 + Index * Tau / Orbit
-            local Rx = 3 + 5 * SparkOn + 1.8 * math.sin(T * 1.3 + Index)
-            local Ry = 1.3 + 1.8 * SparkOn
-            for Trail = 0, 2 do
-                local Back = Angle - Trail * 0.24
-                local X, Y = Context.Cx + math.cos(Back) * Rx, Context.Cy + math.sin(Back) * Ry
-                if self:IsEmpty(Y, X) then
-                    self:Put(Y, X, Trail == 0 and "*" or ".", Mix(Glow, Theme.Dim, Trail * 0.4))
-                end
-            end
-        end
+    --// Galaxy between the fingertips: grows with the progress, spins faster and collapses when the hands touch
+    local GalaxyOn = math.max(Context.Amt, Done and 1 or 0) * (1 - Smooth(Clamp((U - 1.9) / 0.8, 0, 1)))
+    if GalaxyOn > 0.02 then
+        local Collapse = Smooth(Clamp((U - 1.0) / 1.2, 0, 1))
+        self:DrawGalaxy(Context, GalaxyOn, 1 + (Done and U * 2.5 or 0), 1 - 0.75 * Collapse)
     end
 
     --// Burst ring on contact
@@ -844,11 +744,6 @@ function Renderer:Frame(S)
         end
     end
 
-    --// Login panel
-    if S.Mode == "Login" or (S.PanelOut or 0) < 1 then
-        self:DrawPanel(S, Context)
-    end
-
     --// Status and progress bar
     if Loading and T > 0.9 then
         local Failed = S.Error ~= nil
@@ -885,6 +780,27 @@ function Renderer:Frame(S)
         end
         self:Put(self.BarY + 1, Start + 1 + Inner, "]", Theme.Dim)
         self:PutText(self.BarY + 1, Start + Inner + 3, string.format("%3d%%", Round(Progress)), Theme.Text)
+    end
+
+    --// Faint star dust so the background is never flat
+    local Dust = (S.Dust ~= false)
+    if Dust then
+        for Row = 2, self.BarY - 2 do
+            for Col = 0, self.Cols - 1 do
+                if self.Chars[Row + 1][Col + 1] == " " then
+                    local Seed = Noise(Col * 1.7, Row * 2.3)
+                    if Seed < 0.022 then
+                        local Twinkle = 0.5 + 0.5 * math.sin(T * (0.8 + Seed * 40) + Seed * 300)
+                        self:Put(
+                            Row,
+                            Col,
+                            Twinkle > 0.88 and "+" or ".",
+                            Mix(Theme.Background, Theme.Accent, 0.22 + 0.4 * Twinkle)
+                        )
+                    end
+                end
+            end
+        end
     end
 
     return self:ToText()
@@ -944,37 +860,24 @@ local function ToColor3(Rgb)
     return Color3.fromRGB(Round(Rgb[1]), Round(Rgb[2]), Round(Rgb[3]))
 end
 
+--// Options: Theme, Data or DataUrl (+ CachePath), Width (default 820), MenuSize (size of the real menu, default 660x460)
 function AsciiScreen.new(Options)
     Options = Options or {}
     local RunService = GetService("RunService")
-    local TextService = GetService("TextService")
     local HttpService = GetService("HttpService")
 
     local Self = setmetatable({}, AsciiScreen)
     Self.Theme = Options.Theme or AsciiScreen.ThemeFromHex({})
     Self.Data = Options.Data or AsciiScreen.LoadData(Options)
     Self.Renderer = Renderer.new(Self.Data, Self.Theme)
-    Self.Title = Options.Title or "Kyo Hub"
-    Self.Mode = "Login"
+    Self.Width = Options.Width or 820
+    Self.MenuSize = Options.MenuSize or Vector2.new(660, 460)
     Self.Clock = 0
     Self.Progress = 0
     Self.Target = 0
     Self.Status = "Initializing"
     Self.Connections = {}
-    Self.Hits = {}
     Self.Destroyed = false
-
-    --// Metrics of the monospaced font (per 1px of TextSize)
-    local Measured = TextService:GetTextSize("M", 20, Enum.Font.Code, Vector2.new(10000, 10000))
-    Self.CharWidth = Measured.X / 20
-    Self.LineHeight = Measured.Y / 20
-    if Self.CharWidth <= 0 or Self.LineHeight <= 0 then
-        Self.CharWidth, Self.LineHeight = 0.55, 1
-    end
-
-    local Viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
-    local Wanted = Options.Size or Vector2.new(560, 340)
-    local Width, Height = math.min(Wanted.X, Viewport.X - 24), math.min(Wanted.Y, Viewport.Y - 24)
 
     local Gui = Instance.new("ScreenGui")
     Gui.Name = HttpService:GenerateGUID(false)
@@ -988,78 +891,37 @@ function AsciiScreen.new(Options)
     Window.Name = "Window"
     Window.AnchorPoint = Vector2.new(0.5, 0.5)
     Window.Position = UDim2.fromScale(0.5, 0.5)
-    Window.Size = UDim2.fromOffset(Width, Height)
-    Window.BackgroundColor3 = ToColor3(Self.Theme.Panel)
+    Window.Size = UDim2.fromOffset(Self.Width, 400)
     Window.BorderSizePixel = 0
     Window.ClipsDescendants = true
     Window.Parent = Gui
 
     local Corner = Instance.new("UICorner")
-    Corner.CornerRadius = UDim.new(0, 8)
+    Corner.CornerRadius = UDim.new(0, 10)
     Corner.Parent = Window
 
     local Stroke = Instance.new("UIStroke")
-    Stroke.Color = ToColor3(Self.Theme.Outline)
     Stroke.Thickness = 1
     Stroke.Parent = Window
 
-    local TitleBar = Instance.new("TextLabel")
-    TitleBar.BackgroundTransparency = 1
-    TitleBar.Size = UDim2.new(1, -24, 0, 30)
-    TitleBar.Position = UDim2.fromOffset(12, 0)
-    TitleBar.Font = Enum.Font.GothamBold
-    TitleBar.Text = Self.Title
-    TitleBar.TextSize = 13
-    TitleBar.TextColor3 = ToColor3(Self.Theme.Text)
-    TitleBar.TextXAlignment = Enum.TextXAlignment.Left
-    TitleBar.Parent = Window
-
-    local Body = Instance.new("Frame")
-    Body.Name = "Body"
-    Body.Position = UDim2.fromOffset(0, 30)
-    Body.Size = UDim2.new(1, 0, 1, -30)
-    Body.BackgroundColor3 = ToColor3(Self.Theme.Background)
-    Body.BorderSizePixel = 0
-    Body.ClipsDescendants = true
-    Body.Parent = Window
-
+    --// The label fills the window and centers the text, so the art is always centered no matter the font metrics
     local Art = Instance.new("TextLabel")
     Art.Name = "Art"
-    Art.AnchorPoint = Vector2.new(0.5, 0.5)
-    Art.Position = UDim2.fromScale(0.5, 0.5)
     Art.BackgroundTransparency = 1
+    Art.Size = UDim2.fromScale(1, 1)
     Art.Font = Enum.Font.Code
     Art.RichText = true
     Art.Text = ""
     Art.TextColor3 = Color3.new(1, 1, 1)
-    Art.TextXAlignment = Enum.TextXAlignment.Left
-    Art.TextYAlignment = Enum.TextYAlignment.Top
+    Art.TextXAlignment = Enum.TextXAlignment.Center
+    Art.TextYAlignment = Enum.TextYAlignment.Center
     Art.TextWrapped = false
     Art.LineHeight = 1
-    Art.Parent = Body
+    Art.Parent = Window
 
-    Self.Gui, Self.Window, Self.Stroke, Self.TitleBar, Self.Body, Self.Art = Gui, Window, Stroke, TitleBar, Body, Art
-
-    --// Hidden text box that captures typing (and pasting) for the key field
-    local KeyBox = Instance.new("TextBox")
-    KeyBox.Name = "Key"
-    KeyBox.BackgroundTransparency = 1
-    KeyBox.TextTransparency = 1
-    KeyBox.PlaceholderText = ""
-    KeyBox.Text = ""
-    KeyBox.ClearTextOnFocus = false
-    KeyBox.Font = Enum.Font.Code
-    KeyBox.TextXAlignment = Enum.TextXAlignment.Left
-    KeyBox.Visible = false
-    KeyBox.Parent = Art
-    Self.KeyBox = KeyBox
-
-    table.insert(
-        Self.Connections,
-        Body:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-            Self:Fit()
-        end)
-    )
+    Self.Gui, Self.Window, Self.Stroke, Self.Art = Gui, Window, Stroke, Art
+    Self:SetTheme(Self.Theme)
+    Self:Fit()
 
     table.insert(
         Self.Connections,
@@ -1068,61 +930,51 @@ function AsciiScreen.new(Options)
         end)
     )
 
-    Self:Fit()
     return Self
 end
 
+function AsciiScreen:SetTheme(Theme)
+    self.Theme = Theme
+    self.Renderer.Theme = Theme
+    self.Window.BackgroundColor3 = ToColor3(Theme.Background)
+    self.Stroke.Color = ToColor3(Theme.Outline)
+end
+
+--// Picks the biggest TextSize whose real rendered size fits the screen, then wraps the window around the art
 function AsciiScreen:Fit()
     if self.Destroyed then
         return
     end
 
-    local Area = self.Body.AbsoluteSize
+    local Camera = workspace.CurrentCamera
+    local Viewport = Camera and Camera.ViewportSize or Vector2.new(1280, 720)
+    local MaxWidth = math.min(self.Width, Viewport.X - 32)
+    local MaxHeight = Viewport.Y - 48
     local Rows, Cols = self.Renderer.Rows, self.Renderer.Cols
-    local Size = math.floor(math.min((Area.X - 16) / (Cols * self.CharWidth), (Area.Y - 12) / (Rows * self.LineHeight)))
-    Size = Clamp(Size, 4, 40)
+    local Line = string.rep("M", Cols)
+    local Sample = string.rep(Line .. "\n", Rows - 1) .. Line
+
+    local Art = self.Art
+    Art.RichText = false
+    Art.Text = Sample
+
+    local Bounds = Vector2.new(0, 0)
+    local Size = 40
+    while Size > 4 do
+        Art.TextSize = Size
+        Bounds = Art.TextBounds
+        if Bounds.X <= MaxWidth - 28 and Bounds.Y <= MaxHeight - 24 then
+            break
+        end
+        Size = Size - 1
+    end
+    Art.TextSize = Size
+    Art.RichText = true
+    Art.Text = ""
 
     self.TextSize = Size
-    self.CellWidth, self.CellHeight = Size * self.CharWidth, Size * self.LineHeight
-    self.Art.TextSize = Size
-    self.Art.Size = UDim2.fromOffset(math.ceil(self.CellWidth * Cols) + 4, math.ceil(self.CellHeight * Rows) + 2)
-    self:Place()
-end
-
---// Invisible inputs on top of the ASCII cells of the login panel
-function AsciiScreen:Place()
-    local Layout = self.Renderer.Layout
-    local function Position(Row, Col)
-        return UDim2.fromOffset(Col * self.CellWidth, Row * self.CellHeight)
-    end
-
-    self.KeyBox.Position = Position(Layout.Field.Row, Layout.Field.Col)
-    self.KeyBox.Size = UDim2.fromOffset(Layout.Field.Width * self.CellWidth, self.CellHeight)
-    self.KeyBox.TextSize = self.TextSize
-
-    for Name, Hit in pairs(self.Hits) do
-        local Button = Layout.Buttons[Name]
-        Hit.Position = Position(Button.Row, Button.Col)
-        Hit.Size = UDim2.fromOffset(Button.Width * self.CellWidth, self.CellHeight)
-    end
-end
-
-function AsciiScreen:AddHit(Name, Callback)
-    local Hit = Instance.new("TextButton")
-    Hit.Name = Name
-    Hit.BackgroundTransparency = 1
-    Hit.Text = ""
-    Hit.AutoButtonColor = false
-    Hit.ZIndex = 5
-    Hit.Parent = self.Art
-    table.insert(
-        self.Connections,
-        Hit.Activated:Connect(function()
-            Callback()
-        end)
-    )
-    self.Hits[Name] = Hit
-    self:Place()
+    self.FitSize = Vector2.new(math.ceil(Bounds.X) + 28, math.ceil(Bounds.Y) + 24)
+    self.Window.Size = UDim2.fromOffset(self.FitSize.X, self.FitSize.Y)
 end
 
 --// Main loop
@@ -1135,21 +987,24 @@ function AsciiScreen:Step(Delta)
     self.Accumulator = (self.Accumulator or 0) + Delta
 
     --// The shown progress follows the real one, never going backwards
-    if self.Mode == "Loading" and self.Error == nil then
+    if self.Error == nil then
         self.Progress = math.min(self.Target, self.Progress + Delta * 38)
         if self.Progress >= 100 and self.DoneAt == nil and self.Finishing then
             self.DoneAt = self.Clock
         end
     end
 
+    --// Menu hand-off: the window shrinks to the size of the real menu while both cross-fade
     local Fade = 0
     if self.MenuAt then
-        Fade = Clamp((self.Clock - self.MenuAt) / FadeTime, 0, 1)
+        local Step = Clamp((self.Clock - self.MenuAt) / FadeTime, 0, 1)
+        Fade = Smooth(Step)
+        local Size = Vector2.new(self.FitSize.X, self.FitSize.Y):Lerp(self.MenuSize, Fade)
+        self.Window.Size = UDim2.fromOffset(Size.X, Size.Y)
         self.Window.BackgroundTransparency = Fade
         self.Stroke.Transparency = Fade
-        self.TitleBar.TextTransparency = Fade
-        self.Body.BackgroundTransparency = Fade
-        if Fade >= 1 then
+        self.Art.TextTransparency = Fade
+        if Step >= 1 then
             self:Destroy()
             return
         end
@@ -1168,192 +1023,17 @@ function AsciiScreen:Step(Delta)
         end
     end
 
-    local State = {
+    self.Art.Text = self.Renderer:Frame({
         T = self.Clock,
-        Mode = self.Mode,
+        Mode = "Loading",
         P = self.Progress,
         U = U,
         Status = self.Status,
         Error = self.Error,
-        Panel = self.Panel,
-        PanelOut = self.PanelOut,
-        Fade = Fade,
-    }
-
-    if self.Panel then
-        self.Panel.Field = self:MaskedKey()
-        self.Panel.Focused = self.KeyBox:IsFocused()
-    end
-    if self.PanelOutStart then
-        self.PanelOut = Clamp((self.Clock - self.PanelOutStart) / 0.6, 0, 1)
-        State.PanelOut = self.PanelOut
-        if self.PanelOut >= 1 then
-            self.Panel, self.PanelOutStart = nil, nil
-        end
-    end
-
-    self.Art.Text = self.Renderer:Frame(State)
+    })
 end
 
---// Shows the first 4 and last 4 characters of the key, the rest stays hidden
-function AsciiScreen:MaskedKey()
-    local Text = self.KeyText or ""
-    if #Text <= 8 then
-        return Text
-    end
-    return string.sub(Text, 1, 4) .. string.rep("*", #Text - 8) .. string.sub(Text, -4)
-end
-
---// Login: yields until the Validate handler accepts a key, then returns its result
-function AsciiScreen:RunLogin(Handlers)
-    assert(typeof(Handlers.Validate) == "function", "AsciiScreen: Handlers.Validate is required")
-
-    self.Mode = "Login"
-    self.KeyText = ""
-    self.Panel = {
-        Remember = Handlers.Remember ~= false,
-        Message = "",
-        Kind = "info",
-        GetKeyEnabled = typeof(Handlers.GetKey) == "function",
-    }
-
-    local Panel = self.Panel
-    local Busy = false
-    local Result = nil
-
-    local function Say(Kind, Message, Shake)
-        Panel.Kind, Panel.Message = Kind, Message
-        if Shake then
-            Panel.ShakeUntil = self.Clock + 0.45
-        end
-    end
-
-    local function Clean(Text)
-        return (string.gsub(Text, "[^%a]", ""))
-    end
-
-    local function Submit(Key)
-        if Busy or Panel.Accepted then
-            return
-        end
-
-        Key = Clean(Key or self.KeyText)
-        if #Key == 0 then
-            Say("bad", "Type your key first", true)
-            return
-        end
-        if #Key ~= 32 then
-            Say("bad", "Invalid key format (32 letters)", true)
-            return
-        end
-
-        Busy = true
-        Panel.Busy = true
-        Panel.Info = nil
-        Say("busy", "Verifying key...")
-        task.spawn(function()
-            local Success, Answer = pcall(Handlers.Validate, Key)
-            if not Success then
-                Answer = { Ok = false, Message = "Unexpected error, try again" }
-            end
-
-            if Answer.Ok then
-                Panel.Accepted = true
-                Say("ok", Answer.Message or "Key accepted")
-                Panel.Info = Answer.Summary
-                Answer.Key = Key
-                Answer.Remember = Panel.Remember
-                if Handlers.OnAccepted then
-                    pcall(Handlers.OnAccepted, Answer, Key, Panel.Remember)
-                end
-                task.wait(1.4)
-                Result = Answer
-            else
-                Panel.Busy = false
-                Busy = false
-                Say("bad", Answer.Message or "Key rejected", true)
-            end
-        end)
-    end
-
-    self.KeyBox.Visible = true
-    table.insert(
-        self.Connections,
-        self.KeyBox:GetPropertyChangedSignal("Text"):Connect(function()
-            local Cleaned = string.sub(Clean(self.KeyBox.Text), 1, 64)
-            if Cleaned ~= self.KeyBox.Text then
-                self.KeyBox.Text = Cleaned
-            end
-            self.KeyText = Cleaned
-            if Panel.Kind == "bad" then
-                Say("info", "")
-            end
-        end)
-    )
-    table.insert(
-        self.Connections,
-        self.KeyBox.FocusLost:Connect(function(EnterPressed)
-            if EnterPressed then
-                Submit()
-            end
-        end)
-    )
-
-    self:AddHit("Verify", function()
-        Submit()
-    end)
-    self:AddHit("GetKey", function()
-        if typeof(Handlers.GetKey) ~= "function" then
-            return
-        end
-        local Success, Done, Message = pcall(Handlers.GetKey)
-        if Success and Done then
-            Say("ok", Message or "Link copied to your clipboard")
-        else
-            Say("bad", (Success and Message) or "Could not copy the link", true)
-        end
-    end)
-    self:AddHit("Remember", function()
-        Panel.Remember = not Panel.Remember
-    end)
-
-    if Handlers.SavedKey and #Handlers.SavedKey == 32 then
-        self.KeyBox.Text = Handlers.SavedKey
-        Say("info", "Checking your saved key...")
-        task.delay(0.8, function()
-            Submit(Handlers.SavedKey)
-        end)
-    else
-        task.defer(function()
-            if not self.Destroyed then
-                self.KeyBox:CaptureFocus()
-            end
-        end)
-    end
-
-    while Result == nil and not self.Destroyed do
-        task.wait(0.1)
-    end
-
-    for _, Name in ipairs({ "Verify", "GetKey", "Remember" }) do
-        if self.Hits[Name] then
-            self.Hits[Name]:Destroy()
-            self.Hits[Name] = nil
-        end
-    end
-    self.KeyBox.Visible = false
-    self.KeyBox.Text = ""
-    self.KeyText = ""
-    return Result
-end
-
---// Loading
-function AsciiScreen:StartLoading()
-    self.Mode = "Loading"
-    self.Progress, self.Target, self.Error = 0, 0, nil
-    self.PanelOutStart = self.Clock
-end
-
+--// Progress and status follow the real work, call it after every step
 function AsciiScreen:SetProgress(Percent, Status)
     self.Target = math.max(self.Target, Clamp(Percent, 0, 100))
     if Status then
