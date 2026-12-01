@@ -18759,8 +18759,9 @@ function Library:Unload()
     for _ = 1, #Library.UnloadSignals do
         local Callback = table.remove(Library.UnloadSignals, 1)
 
+        --// Kyo: every callback runs on its own thread, one that waits (a task.wait inside a cleanup) cannot hold the rest of the unload
         if Callback then
-            Library:SafeCallback(Callback)
+            task.spawn(Library.SafeCallback, Library, Callback)
         end
     end
 
@@ -18797,9 +18798,23 @@ function Library:Unload()
     end
 
     if ScreenGui then
-        pcall(function()
-            ScreenGui:Destroy()
-        end)
+        local DestroyScreenGui = function()
+            local Success, ErrorMessage = pcall(function()
+                ScreenGui:Destroy()
+            end)
+            if not Success then
+                warn("[Kyo UI] ScreenGui:Destroy failed: " .. tostring(ErrorMessage))
+            end
+            return Success
+        end
+
+        --// Kyo: if the destroy is refused the menu is hidden anyway and the destroy is tried again, so one Unload always closes it
+        if not DestroyScreenGui() then
+            pcall(function()
+                ScreenGui.Enabled = false
+            end)
+            task.delay(0.2, DestroyScreenGui)
+        end
     end
 
     --// Clear tables
