@@ -18776,23 +18776,30 @@ function Library:Unload()
     for Index = #Tooltips, 1, -1 do
         local Tooltip = table.remove(Tooltips, Index)
 
-        if Tooltip and Tooltip.Destroy then
-            Library:SafeCallback(function()
+        --// Kyo: reading Tooltip.Destroy could throw on some executors and stop the whole unload (it needed two clicks), so the method call is inside a pcall
+        if Tooltip then
+            pcall(function()
                 Tooltip:Destroy()
             end)
         end
     end
 
     if Library.ActiveLoading then
-        Library.ActiveLoading:Destroy()
+        pcall(function()
+            Library.ActiveLoading:Destroy()
+        end)
     end
 
     if Library.KeybindMenu then
-        Library.KeybindMenu:Destroy()
+        pcall(function()
+            Library.KeybindMenu:Destroy()
+        end)
     end
 
     if ScreenGui then
-        ScreenGui:Destroy()
+        pcall(function()
+            ScreenGui:Destroy()
+        end)
     end
 
     --// Clear tables
