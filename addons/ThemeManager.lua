@@ -76,10 +76,10 @@ local ThemeManager = {
     ContrastWasPoor = false,
 
     BuiltInThemes = {
-        --// Kyo: Sea Hub palette as the Default theme
+        --// Kyo: Sea Hub palette as the Default theme, with the looping ASCII animation as background ("ascii", see addons/AsciiBackground.lua)
         ["Default"] = {
             1,
-            { FontColor = "ffffff", MainColor = "331a47", AccentColor = "8a50f0", BackgroundColor = "170f1c", OutlineColor = "4b316b", BackgroundImage = BackgroundBaseURL .. "mint-purple.jpg", AccentColor2 = "5f22c4", AccentGradient = true, FontFace = "Montserrat Bold", HeaderFont = "Bungee" },
+            { FontColor = "ffffff", MainColor = "331a47", AccentColor = "8a50f0", BackgroundColor = "170f1c", OutlineColor = "4b316b", BackgroundImage = "ascii", AccentColor2 = "5f22c4", AccentGradient = true, FontFace = "Montserrat Bold", HeaderFont = "Bungee" },
         },
         --// Kyo: community themes (colors, gradient, fonts and an original background image)
         ["Tokyo Ghoul"] = {

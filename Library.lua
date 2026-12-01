@@ -13420,6 +13420,20 @@ Library.PanelSurfaces = setmetatable({}, { __mode = "k" })
 Library.PanelTransparency = 0
 Library.BackgroundPanelTransparency = 0.35
 
+--// Kyo: animated ASCII background. A theme sets BackgroundImage = "ascii" to use it (the Default theme does).
+--// The renderer lives in addons/AsciiBackground.lua and the hands / logo frames in assets/ascii/KyoAscii.json,
+--// both are downloaded the first time it is used (the data is cached on disk).
+Library.AsciiBackground = {
+    ModuleUrl = "https://raw.githubusercontent.com/zKiroNany/idk-anymore/main/addons/AsciiBackground.lua",
+    DataUrl = "https://raw.githubusercontent.com/zKiroNany/idk-anymore/main/assets/ascii/KyoAscii.json",
+    CachePath = "KyoHub/KyoAscii.json",
+    Fps = 20,
+}
+
+function Library:IsAsciiBackground(Image: any): boolean
+    return typeof(Image) == "string" and Image:lower() == "ascii"
+end
+
 function Library:AddPanelSurface(Object: GuiObject)
     Library.PanelSurfaces[Object] = true
     Object.BackgroundTransparency = Library.PanelTransparency
@@ -13982,9 +13996,12 @@ function Library:CreateWindow(WindowInfo)
     local BackgroundDim
     local StopGif
     local StartGif
+    local StopAscii
+    local StartAscii
     local ApplyBackgroundState
     local AppliedBackground = nil --// Kyo: last background link that loaded fine
     local GifPlayer ={ Token = 0, Connection = nil, Editable = nil, Frames = nil }
+    local AsciiPlayer = { Token = 0, Object = nil, Pending = false }
     local HasBackgroundImage = false
     local BottomBackground
     local BottomBackgroundCorner
@@ -14387,6 +14404,80 @@ function Library:CreateWindow(WindowInfo)
             StopGif()
         end)
 
+        --// Kyo: animated ASCII background (looping hands / galaxy / logo), drawn in a TextLabel behind the menu
+        StopAscii = function()
+            AsciiPlayer.Token += 1
+            AsciiPlayer.Pending = false
+
+            if AsciiPlayer.Object then
+                pcall(function()
+                    AsciiPlayer.Object:Destroy()
+                end)
+                AsciiPlayer.Object = nil
+            end
+        end
+        Library:OnUnload(function()
+            StopAscii()
+        end)
+
+        StartAscii = function(Image: string)
+            AsciiPlayer.Token += 1
+            local MyToken = AsciiPlayer.Token
+            AsciiPlayer.Pending = true
+
+            task.spawn(function()
+                local Config = Library.AsciiBackground
+                local Success, Result = pcall(function()
+                    local Module = Library.AsciiBackgroundModule
+                    if not Module then
+                        Module = loadstring(game:HttpGet(Config.ModuleUrl))()
+                        Library.AsciiBackgroundModule = Module
+                    end
+
+                    if not Library.AsciiBackgroundData then
+                        Library.AsciiBackgroundData = Module.LoadData({
+                            DataUrl = Config.DataUrl,
+                            CachePath = Config.CachePath,
+                        })
+                    end
+
+                    return Module.new({
+                        Parent = MainFrame,
+                        Data = Library.AsciiBackgroundData,
+                        Fps = Config.Fps,
+                        Transparency = BackgroundImage.ImageTransparency,
+                        GetTheme = function()
+                            return Module.ThemeFromLibrary(Library)
+                        end,
+                        IsActive = function()
+                            return MainFrame.Visible
+                        end,
+                        GetScale = function()
+                            return Library.DPIScale
+                        end,
+                    })
+                end)
+
+                --// Another background was picked while this one was loading
+                if MyToken ~= AsciiPlayer.Token then
+                    if Success then
+                        Result:Destroy()
+                    end
+                    return
+                end
+
+                AsciiPlayer.Pending = false
+                if not Success then
+                    ApplyBackgroundState(false, false)
+                    Library:Notify(string.format("ASCII background failed: %s", tostring(Result)), 6)
+                    return
+                end
+
+                AsciiPlayer.Object = Result
+                AppliedBackground = Image
+            end)
+        end
+
         StartGif = function(Gif)
             local CreateSuccess, Editable = pcall(function()
                 return game:GetService("AssetService"):CreateEditableImage({ Size = Vector2.new(Gif.Width, Gif.Height) })
@@ -14441,8 +14532,8 @@ function Library:CreateWindow(WindowInfo)
             return true
         end
 
-        ApplyBackgroundState = function(IsImage: boolean, IsVideo: boolean)
-            HasBackgroundImage = IsImage or IsVideo
+        ApplyBackgroundState = function(IsImage: boolean, IsVideo: boolean, IsAscii: boolean?)
+            HasBackgroundImage = IsImage or IsVideo or IsAscii == true
             BackgroundImage.Visible = IsImage
             BackgroundVideo.Visible = IsVideo
             BackgroundDim.Visible = IsVideo
@@ -14844,11 +14935,27 @@ function Library:CreateWindow(WindowInfo)
         end
         AppliedBackground = nil
 
-        --// Kyo: reset the video / GIF layers, they are switched on again below when the new background needs them
+        local IsAscii = Library:IsAsciiBackground(Image)
+        if IsAscii and AsciiPlayer.Pending then
+            return --// the ASCII background is still loading, it will not start twice
+        end
+
+        --// Kyo: reset the video / GIF / ASCII layers, they are switched on again below when the new background needs them
         StopGif()
+        StopAscii()
         BackgroundVideo.Playing = false
         BackgroundVideo.Visible = false
         BackgroundDim.Visible = false
+
+        if IsAscii then
+            BackgroundImage.Image = ""
+            BackgroundImage.ImageRectOffset = Vector2.zero
+            BackgroundImage.ImageRectSize = Vector2.zero
+            ApplyBackgroundState(false, false, true)
+            WindowInfo.BackgroundImage = Image
+            StartAscii(Image)
+            return
+        end
 
         if typeof(Image) == "string" then
             local BackgroundIcon = Library:GetCustomIcon(Image)
@@ -14991,6 +15098,9 @@ function Library:CreateWindow(WindowInfo)
 
         BackgroundImage.ImageTransparency = Value
         BackgroundDim.BackgroundTransparency = 1 - Value --// a video has no transparency, the dim frame covers it instead
+        if AsciiPlayer.Object then
+            AsciiPlayer.Object:SetTransparency(Value)
+        end
     end
 
     function Window:SetFooter(Footer: string)
