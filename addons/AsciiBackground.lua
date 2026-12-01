@@ -671,7 +671,20 @@ function AsciiBackground.new(Options)
     Self.ThemeTimer = 0
     Self.Destroyed = false
 
-    --// The label fills the parent and centers the text, so the art stays centered whatever the window size is
+    --// Clip frame: whatever happens to the text size, nothing is ever drawn outside the window
+    local Clip = Instance.new("Frame")
+    Clip.Name = "KyoAsciiBackgroundClip"
+    Clip.Active = false
+    Clip.BackgroundTransparency = 1
+    Clip.BorderSizePixel = 0
+    Clip.ClipsDescendants = true
+    Clip.Position = UDim2.fromScale(0, 0)
+    Clip.Size = UDim2.fromScale(1, 1)
+    Clip.ZIndex = Options.ZIndex or 0
+    Clip.Parent = Options.Parent
+    Self.Clip = Clip
+
+    --// The label fills the clip and centers the text, so the art stays centered whatever the window size is
     local Label = Instance.new("TextLabel")
     Label.Name = "KyoAsciiBackground"
     Label.Active = false
@@ -689,7 +702,7 @@ function AsciiBackground.new(Options)
     Label.TextYAlignment = Enum.TextYAlignment.Center
     Label.TextWrapped = false
     Label.LineHeight = 1
-    Label.Parent = Options.Parent
+    Label.Parent = Clip
     Self.Label = Label
 
     Self:Fit()
@@ -735,9 +748,10 @@ function AsciiBackground:Fit()
         --// Measures the real size of the monospace font once (linear in TextSize)
         local Line = string.rep("M", Cols)
         local Previous = Label.Text
+        self.Measure = string.rep(Line .. "\n", Rows - 1) .. Line
         Label.RichText = false
         Label.TextSize = 100
-        Label.Text = string.rep(Line .. "\n", Rows - 1) .. Line
+        Label.Text = self.Measure
         local Bounds = Label.TextBounds
         Label.RichText = true
         Label.Text = Previous
@@ -749,8 +763,24 @@ function AsciiBackground:Fit()
         end
     end
 
-    local Size = math.floor(math.min(Available.X / self.RatioX, Available.Y / self.RatioY))
-    Label.TextSize = Clamp(Size, 4, 100)
+    local Size = Clamp(math.floor(math.min(Available.X / self.RatioX, Available.Y / self.RatioY)), 4, 100)
+    Label.TextSize = Size
+
+    --// The linear estimate is not exact: small sizes round every glyph to whole pixels, so the real text can come out wider.
+    --// Measure it again at the chosen size and shrink until it really fits
+    local Previous = Label.Text
+    Label.RichText = false
+    Label.Text = self.Measure
+    while Size > 4 do
+        local Bounds = Label.TextBounds
+        if Bounds.X <= Available.X and Bounds.Y <= Available.Y then
+            break
+        end
+        Size = Size - 1
+        Label.TextSize = Size
+    end
+    Label.RichText = true
+    Label.Text = Previous
 end
 
 function AsciiBackground:SetTheme(Theme)
@@ -789,7 +819,7 @@ function AsciiBackground:Step(Delta)
     if self.Destroyed then
         return
     end
-    if not self.Label.Parent then
+    if not self.Clip.Parent then
         self:Destroy()
         return
     end
@@ -825,8 +855,8 @@ function AsciiBackground:Destroy()
     for _, Connection in ipairs(self.Connections or {}) do
         Connection:Disconnect()
     end
-    if self.Label then
-        self.Label:Destroy()
+    if self.Clip then
+        self.Clip:Destroy()
     end
 end
 
