@@ -23,4 +23,4 @@ Any other background (image link, video, GIF) replaces it, and picking the Defau
 
 ## Archive
 
-The old ASCII loading screen (progress bar, big title, key login) is archived in the tag `archive/ascii-loading-screen` and the branch `ascii-loading`. It is not used anymore.
+The old ASCII loading screen (progress bar, big title, key login) is archived in the branch `archive/ascii-loading-screen` (the original work is also still on `ascii-loading`). It is not used anymore.
