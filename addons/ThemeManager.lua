@@ -76,10 +76,10 @@ local ThemeManager = {
     ContrastWasPoor = false,
 
     BuiltInThemes = {
-        --// Kyo: Sea Hub palette as the Default theme, with the looping ASCII animation as background ("ascii", see addons/AsciiBackground.lua)
+        --// Kyo: Sea Hub palette as the Default theme, with the looping ASCII animation as background (AsciiBackground = true, see addons/AsciiBackground.lua)
         ["Default"] = {
             1,
-            { FontColor = "ffffff", MainColor = "331a47", AccentColor = "8a50f0", BackgroundColor = "170f1c", OutlineColor = "4b316b", BackgroundImage = "ascii", AccentColor2 = "5f22c4", AccentGradient = true, FontFace = "Montserrat Bold", HeaderFont = "Bungee" },
+            { FontColor = "ffffff", MainColor = "331a47", AccentColor = "8a50f0", BackgroundColor = "170f1c", OutlineColor = "4b316b", BackgroundImage = "", AsciiBackground = true, AccentColor2 = "5f22c4", AccentGradient = true, FontFace = "Montserrat Bold", HeaderFont = "Bungee" },
         },
         --// Kyo: community themes (colors, gradient, fonts and an original background image)
         ["Tokyo Ghoul"] = {
@@ -427,6 +427,7 @@ local function BuildCurrentThemeData(): {[string]: any}
         AccentColor2 = Library.Options.AccentColor2.Value:ToHex(),
         AccentGradient = Library.Toggles.AccentGradient.Value, --// toggles live in Library.Toggles
         ToggleStyle = Library.Options.ToggleStyle.Value, --// Kyo: Square or Round
+        AsciiBackground = Library.UseAsciiBackground == true, --// Kyo: looping ASCII background while Background Image is empty
     }
 
     for _, SchemeIndex in SchemeIndexes do
@@ -623,13 +624,23 @@ function ThemeManager:LoadDefault()
     if not Success or FetchErrorMessage then
         if FetchErrorMessage ~= "Default theme is not set" then
             ThemeManager.Library:Notify(string.format("Failed to apply default theme: %s", FetchErrorMessage))
+            return
         end
 
+        --// Kyo: nothing saved as default, so the built-in Default theme (with the ASCII background) is the one that loads
+        local SuccessBuiltIn, BuiltInErrorMessage = ThemeManager:ApplyTheme("Default")
+        if not SuccessBuiltIn then
+            ThemeManager.Library:Notify(string.format("Failed to apply the Default theme: %s", tostring(BuiltInErrorMessage)))
+        end
         return
     end
 
     if not ThemeManager:GetCustomTheme(ThemeName) then
         ThemeManager.Library.Options.ThemeManager_ThemeList:SetValue(ThemeName)
+        --// Kyo: a built-in theme saved as default is applied too (it was only selected in the list before)
+        if ThemeManager.BuiltInThemes[ThemeName] then
+            ThemeManager:ApplyTheme(ThemeName)
+        end
         return
     end
 
@@ -789,8 +800,11 @@ function ThemeManager:ApplyThemeData(ThemeData: any): (boolean, string?)
         end
     end
 
+    --// Kyo: the ASCII background is a theme flag, an empty Background Image shows it (nothing to type in the box)
+    Library.UseAsciiBackground = ThemeData.AsciiBackground == true
+
     for Index, Value in ThemeData do
-        if Index == "VideoLink" then
+        if Index == "VideoLink" or Index == "AsciiBackground" then
             continue
         end
 
@@ -841,6 +855,13 @@ function ThemeManager:ApplyThemeData(ThemeData: any): (boolean, string?)
         if Element then
             Element:SetValue(FinalValue)
         end
+    end
+
+    --// Kyo: a theme without a Background Image field keeps the current one, but the ASCII flag may have changed
+    if ThemeData.BackgroundImage == nil and Library.Options.BackgroundImage then
+        Library.QuietBackground = true
+        Library:SetBackgroundImage(Library.Options.BackgroundImage.Value)
+        Library.QuietBackground = false
     end
 
     ThemeManager:ThemeUpdate()

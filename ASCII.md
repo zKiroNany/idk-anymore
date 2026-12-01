@@ -10,16 +10,14 @@ Files:
 
 ## Usage
 
-A theme turns it on with the background image value `ascii`:
+A theme turns it on with the flag `AsciiBackground = true`. Nothing has to be typed in the Background Image box: while it is empty and the theme has the flag, the animation plays. A link, video or GIF typed there replaces it, and clearing the box brings it back.
 
 ```lua
-ThemeManager:SetFolder("MyScript")
-ThemeManager:ApplyToTab(Tabs.Settings) --// the Default theme already uses it
-Library:SetBackgroundImage("ascii")    --// or set it by hand
-Library:SetBackgroundImageTransparency(0.5) --// the Background Opacity slider does the same
+local Theme = { FontColor = "ffffff", MainColor = "331a47", AccentColor = "8a50f0", BackgroundColor = "170f1c", OutlineColor = "4b316b", AsciiBackground = true }
+ThemeManager:ApplyThemeData(Theme)
 ```
 
-Any other background (image link, video, GIF) replaces it, and picking the Default theme again brings it back.
+The built-in Default theme has the flag and loads when no other default theme is saved. The Background Opacity slider controls the animation.
 
 ## Archive
 

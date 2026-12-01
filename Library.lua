@@ -13430,6 +13430,9 @@ Library.AsciiBackground = {
     Fps = 20,
 }
 
+--// Kyo: set by the theme (AsciiBackground = true), an empty Background Image then shows the ASCII animation
+Library.UseAsciiBackground = false
+
 function Library:IsAsciiBackground(Image: any): boolean
     return typeof(Image) == "string" and Image:lower() == "ascii"
 end
@@ -14926,6 +14929,10 @@ function Library:CreateWindow(WindowInfo)
     end
 
     function Window:SetBackgroundImage(Image: string)
+        if Image == "" and Library.UseAsciiBackground == true then
+            Image = "ascii"
+        end
+
         local ValidIcon = false
         local IsVideoBackground = false
 
@@ -18770,7 +18777,9 @@ function Library:Unload()
         local Tooltip = table.remove(Tooltips, Index)
 
         if Tooltip and Tooltip.Destroy then
-            Library:SafeCallback(Tooltip.Destroy, Tooltip)
+            Library:SafeCallback(function()
+                Tooltip:Destroy()
+            end)
         end
     end
 
