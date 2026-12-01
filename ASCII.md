@@ -12,7 +12,8 @@ Files:
 
 ```lua
 getgenv().KyoConfig = {
-    ScriptId = "your luarmor script id",
+    PaidScriptId = "hash at the end of your paid loader url",
+    FreeScriptId = "hash at the end of your free loader url",
     GetKeyUrl = "your luarmor free key link", -- optional
     Repo = "https://raw.githubusercontent.com/zKiroNany/idk-anymore/ascii-loading/", -- optional
 }
@@ -29,7 +30,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/zKiroNany/idk-anymore
 ## Security notes
 
 - The key is checked by Luarmor, the protected script is only delivered after `KEY_VALID`.
-- The script id is public by design. The Luarmor admin API key must never be in client code.
+- The script ids (the hash in the loader url) are public by design. The Luarmor admin API key must never be in client code.
 - The tier shown in the panel is cosmetic. Gate paid features inside the protected script with `LRM_IsUserPremium`.
 - The key is masked in the panel, never printed or logged. Saving it to `KyoHub/Key.txt` is opt-in.
 - 5 wrong attempts lock the panel for 30 seconds.

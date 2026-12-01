@@ -3,7 +3,7 @@
 --//
 --// Set your config BEFORE running this file (nothing private is stored in the repo):
 --//   getgenv().KyoConfig = {
---//       ScriptId = "your luarmor script id",
+--//       PaidScriptId = "hash of your paid loader url", FreeScriptId = "hash of your free loader url",
 --//       GetKeyUrl = "your luarmor free key link", --// optional, enables the [ GET FREE KEY ] button
 --//       Repo = "https://raw.githubusercontent.com/zKiroNany/idk-anymore/ascii-loading/", --// optional
 --//   }

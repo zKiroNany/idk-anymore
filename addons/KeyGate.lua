@@ -5,7 +5,8 @@
 --//   * never put your Luarmor admin API key in client code
 --//
 --// Usage:
---//   getgenv().KyoConfig = { ScriptId = "<your script id>", GetKeyUrl = "<your free key link>" }
+--//   getgenv().KyoConfig = { PaidScriptId = "<paid script id>", FreeScriptId = "<free script id>", GetKeyUrl = "<free key link>" }
+--//   (the script id is the hash at the end of the loader url: .../loaders/<ScriptId>.lua)
 --//   local Gate = KeyGate.new({})
 --//   local Result = AsciiScreen:RunLogin(Gate:Handlers())
 --//   Gate:LoadScript()  --// runs the protected script that matches the key (free or paid)
@@ -73,7 +74,15 @@ end
 function KeyGate.new(Options)
     Options = Options or {}
     local Self = setmetatable({}, KeyGate)
-    Self.ScriptId = Options.ScriptId or Config("ScriptId")
+    --// One Luarmor script per tier. A key is tried against the paid script first, then the free one
+    Self.Scripts = {
+        { Tier = "Premium", Id = Options.PaidScriptId or Config("PaidScriptId") },
+        {
+            Tier = "Free",
+            Id = Options.FreeScriptId or Config("FreeScriptId") or Options.ScriptId or Config("ScriptId"),
+        },
+    }
+    Self.ScriptId = nil
     Self.GetKeyUrl = Options.GetKeyUrl or Config("GetKeyUrl")
     Self.SavePath = Options.SavePath or "KyoHub/Key.txt"
     Self.MaxAttempts = Options.MaxAttempts or 5
@@ -90,8 +99,14 @@ function KeyGate:LoadApi()
     if self.Api then
         return true
     end
-    if typeof(self.ScriptId) ~= "string" or #self.ScriptId < 8 then
-        return false, "ScriptId is missing (set getgenv().KyoConfig.ScriptId)"
+    local Configured = false
+    for _, Script in ipairs(self.Scripts) do
+        if typeof(Script.Id) == "string" and #Script.Id >= 8 then
+            Configured = true
+        end
+    end
+    if not Configured then
+        return false, "Script ids are missing (set getgenv().KyoConfig.PaidScriptId / FreeScriptId)"
     end
 
     local Success, Api = pcall(function()
@@ -101,7 +116,6 @@ function KeyGate:LoadApi()
         return false, "Could not reach the key server"
     end
 
-    Api.script_id = self.ScriptId
     self.Api = Api
     return true
 end
@@ -173,25 +187,44 @@ function KeyGate:Check(Key)
         self.LockedUntil = Now + self.LockSeconds
     end
 
-    local Success, Status = pcall(self.Api.check_key, Key)
-    if not Success or typeof(Status) ~= "table" then
-        return { Ok = false, Code = "UNKNOWN_ERROR", Message = Messages.UNKNOWN_ERROR }
+    --// Ask Luarmor about every configured script, the first one that accepts the key decides the tier
+    local Best = nil
+    local Accepted, AcceptedTier, AcceptedId = nil, nil, nil
+    for _, Script in ipairs(self.Scripts) do
+        if typeof(Script.Id) == "string" and #Script.Id >= 8 then
+            self.Api.script_id = Script.Id
+            local Success, Status = pcall(self.Api.check_key, Key)
+            if Success and typeof(Status) == "table" then
+                local Code = Status.code or "UNKNOWN_ERROR"
+                if Code == "KEY_VALID" then
+                    Accepted, AcceptedTier, AcceptedId = Status, Script.Tier, Script.Id
+                    break
+                end
+
+                --// KEY_INCORRECT on one script just means the key belongs to the other one, so it is the weakest answer
+                if Best == nil or Best.Code == "KEY_INCORRECT" or Best.Code == "KEY_INVALID" then
+                    Best = { Code = Code, Message = Status.message }
+                end
+            elseif Best == nil then
+                Best = { Code = "UNKNOWN_ERROR" }
+            end
+        end
     end
 
-    local Code = Status.code or "UNKNOWN_ERROR"
-    if Code ~= "KEY_VALID" then
+    if Accepted == nil then
+        local Code = Best and Best.Code or "UNKNOWN_ERROR"
         return {
             Ok = false,
             Code = Code,
-            Message = Messages[Code] or Status.message or Messages.UNKNOWN_ERROR,
+            Message = Messages[Code] or Best.Message or Messages.UNKNOWN_ERROR,
             Dead = DeadCodes[Code] == true,
         }
     end
 
-    --// Tier is cosmetic only. Gate real features inside the protected script with LRM_IsUserPremium
-    local Data = Status.data or {}
-    local Note = tostring(Data.note or "")
-    local Tier = string.find(string.lower(Note), "ad reward", 1, true) and "Free" or "Premium"
+    self.ScriptId = AcceptedId
+    local Code = "KEY_VALID"
+    local Data = Accepted.data or {}
+    local Tier = AcceptedTier
 
     local Expire = tonumber(Data.auth_expire) or 0
     local Summary = nil
@@ -269,7 +302,10 @@ end
 
 --// Runs the protected script that Luarmor delivers for this key (free and paid keys get their own script)
 function KeyGate:LoadScript()
-    assert(self.Key and self.Api, "KeyGate: validate a key before loading the script")
+    assert(self.Key and self.Api and self.ScriptId, "KeyGate: validate a key before loading the script")
+
+    --// Free and paid keys load different scripts, so the id of the script that accepted the key is used
+    self.Api.script_id = self.ScriptId
 
     getgenv().script_key = self.Key
     local Success, Error = pcall(self.Api.load_script)
